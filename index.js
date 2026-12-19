@@ -1,5 +1,6 @@
 import { createQuotaReader } from './lib/quota.js';
 import { createSessionService } from './lib/sessions.js';
+import { createBalanceService } from './lib/balances.js';
 
 export const name = 'openkodo-cockpit';
 export const inject = ['credentials', 'connection'];
@@ -14,6 +15,7 @@ export function apply(ctx, rawConfig) {
   const config = rawConfig !== null && typeof rawConfig === 'object' ? rawConfig : {};
   const quota = createQuotaReader(ctx, config);
   const sessions = createSessionService(ctx, config);
+  const balances = createBalanceService(ctx, config);
 
   const route = (path, handler) => {
     ctx.effect(() => ctx.connection.fetch.register({
@@ -39,4 +41,8 @@ export function apply(ctx, rawConfig) {
     return sessions.list(Number.isFinite(raw) ? raw : 20);
   });
   route('/api/openkodo-cockpit/history', url => sessions.history(url.searchParams.get('refresh') === '1'));
+  route('/api/openkodo-cockpit/balance', url => balances.read(
+    url.searchParams.get('provider') ?? '',
+    url.searchParams.get('refresh') === '1',
+  ));
 }

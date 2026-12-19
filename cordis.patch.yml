@@ -12,3 +12,9 @@
         backgroundRefreshMs: 60000
         historyCacheMs: 60000
         historyMaxSessions: 48
+        balanceCacheMs: 180000
+        balanceTimeoutMs: 12000
+        doroCredentialKey: doro-balance/primary
+        doroProviders:
+          - gptdoro
+          - dorogptastra

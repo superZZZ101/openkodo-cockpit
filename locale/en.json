@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Quota & context",
-    "description": "Adds a whale-girl button above the composer that opens an OpenKodo quota and context panel: 5-hour, weekly and monthly quota from the official read-only usage API, the current session's context usage and composition, generation speed, cache hit rate, recent reasoning steps, and 14 weeks of local token history with model breakdown. The Host reads the API with OPENKODO_API_KEY. History covers local DSH sessions on this device only."
+    "description": "Adds a whale-girl button above the composer that opens a provider-aware balance and context panel: OpenKodo 5-hour, weekly and monthly quota, doro.lat balance or DeepSeek balance for the current model, the current session's context usage and composition, generation speed, cache hit rate, recent reasoning steps, and 14 weeks of local token history."
   }
 }
