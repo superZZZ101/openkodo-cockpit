@@ -244,7 +244,7 @@ function Test-PointInDock([double]$x, [double]$y, [double]$margin) {
 }
 
 function Test-ImageAlpha([double]$localX, [double]$localY) {
-  if ($script:currentPixels -eq $null -or $script:currentWidth -le 0 -or $script:currentHeight -le 0) {
+  if ($null -eq $script:currentPixels -or $script:currentWidth -le 0 -or $script:currentHeight -le 0) {
     return $false
   }
   $width = [double]$script:visibleWidth
@@ -265,7 +265,7 @@ function Test-ImageAlpha([double]$localX, [double]$localY) {
 }
 
 function Test-CursorOpaque {
-  if ($script:window -eq $null -or $script:currentPixels -eq $null) { return $false }
+  if ($null -eq $script:window -or $null -eq $script:currentPixels) { return $false }
   $hwnd = [System.Windows.Interop.WindowInteropHelper]::new($script:window).Handle
   if ($hwnd -eq [IntPtr]::Zero) { return $false }
   $rect = New-Object PetNative.RECT
