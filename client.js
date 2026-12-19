@@ -819,8 +819,7 @@ window.__ModuleLoader__.load({
         user-select: none; -webkit-user-drag: none; pointer-events: none;
       }
       .okc-pet-ghost-full {
-        position: relative; z-index: 0; transform-origin: 50% 0;
-        animation: okcPetUnfold 240ms cubic-bezier(.2,.8,.2,1) both;
+        position: relative; z-index: 0;
         filter: drop-shadow(0 12px 16px rgba(0,0,0,.34));
       }
       .okc-pet-toast {
@@ -1232,11 +1231,6 @@ window.__ModuleLoader__.load({
       @keyframes okcPulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
       @keyframes okcFadeIn { from { opacity: 0; } to { opacity: 1; } }
       @keyframes okcSlideIn { from { transform: translateX(24px); opacity: .7; } to { transform: translateX(0); opacity: 1; } }
-      @keyframes okcPetUnfold {
-        from { transform: scale(var(--okc-unfold-scale, .882)); clip-path: inset(0 0 var(--okc-unfold-clip, 38%) 0); }
-        to { transform: scale(1); clip-path: inset(0 0 0 0); }
-      }
-
       @media (max-width: 375px) {
         .okc-header { padding: 14px 14px 10px; }
         .okc-toolbar { padding: 9px 12px 10px; gap: 6px; }
@@ -2136,6 +2130,7 @@ window.__ModuleLoader__.load({
           pointerId: null,
           suppressClick: false,
         });
+        const petArtworkPreloadRef = React.useRef([]);
 
         const recordSample = React.useCallback(data => {
           const weekly = data?.windows?.sevenDay;
@@ -2468,6 +2463,24 @@ window.__ModuleLoader__.load({
         }, []);
 
         React.useEffect(() => {
+          if (typeof window === 'undefined' || typeof window.Image !== 'function') return undefined;
+          petArtworkPreloadRef.current = OUTFIT_NAMES.map(outfit => {
+            const image = new window.Image();
+            image.decoding = 'async';
+            image.src = fullOutfitMascotUrl(outfit);
+            if (typeof image.decode === 'function') {
+              try {
+                image.decode().catch(() => {});
+              } catch {
+                // Preloading is an optimization; the image will still load on demand.
+              }
+            }
+            return image;
+          });
+          return undefined;
+        }, []);
+
+        React.useEffect(() => {
           if (!petRunning) return undefined;
           void postJson('/pet/sync', {
             outfit: currentOutfit,
@@ -2591,9 +2604,6 @@ window.__ModuleLoader__.load({
           }
         }
         fabTitle += ' · ' + t('petDragTitle');
-        const unfoldStyle = currentOutfit === 'original'
-          ? { '--okc-unfold-scale': '0.547', '--okc-unfold-clip': '0%' }
-          : { '--okc-unfold-scale': '0.882', '--okc-unfold-clip': '38%' };
         const petNotice = petBusy
           ? t('petStarting')
           : petError ? petErrorText(petError, t) : '';
@@ -2623,7 +2633,7 @@ window.__ModuleLoader__.load({
             className: 'okc-pet-ghost-full',
             outfit: currentOutfit,
             variant: 'full',
-            style: unfoldStyle,
+            decoding: 'sync',
           })),
           petNotice && h('div', {
             className: 'okc-pet-toast',
