@@ -1,9 +1,10 @@
 # 额度与上下文
 
-给 DeepSeek Harness 的对话框加一只坐在上沿的鲸鱼娘。点击鲸鱼娘，打开仿「额度与上下文」布局的抽屉面板：
+给 DeepSeek Harness 的对话框加一只坐在上沿的鲸鱼娘。点击鲸鱼娘，打开仿「额度与上下文」布局的抽屉面板；按住向下拖出，它会离开输入框，变成桌面上可拖动、可换装的透明桌宠：
 
 - **实时**：当前会话的上下文窗口、五类上下文构成、生成速率、缓存命中、累计 Token、按当前模型自动匹配的账户余额 / 配额、周剩余与安全节奏、续航预估、最近推理步骤。
 - **历史**：近 14 周 Token 热力图（每天 / 每周 / 累计总量）、近 7 日模型消耗构成、近 7 日 Token 脉络与汇总。
+- **桌宠**：内置 Claude、GPT、Gemini、DeepSeek 四套装扮，按当前模型自动选择；桌宠使用完整全身图，输入框和面板使用对应的上半身图。
 
 ## 余额来源
 
@@ -18,12 +19,33 @@
 
 无法识别余额来源的模型不显示余额卡片。doro.lat 余额复用本机的 `doro-balance/primary` 凭据记录；DeepSeek 官方余额读取 `DEEPSEEK_API_KEY`（或 DeepSeek 模型设置里的引用名）；DeepSeek 账号余额读取当前登录的 DeepSeek 账号。
 
+## 桌面桌宠
+
+在 Windows 桌面版 DSH 中：
+
+1. 在输入框上方的鲸鱼娘上按住左键，向下拖出超过约 24px 后松开。
+2. 鲸鱼娘会隐藏回输入框，原位出现一个透明置顶的桌面桌宠；它按当前模型显示对应装扮：
+
+   | 模型 / 提供方名称关键字 | 装扮 |
+   | --- | --- |
+   | `claude`、`anthropic` | Claude |
+   | `gemini`、`google` | Gemini |
+   | `gpt`、`openai`、`chatgpt`、`codex`、`doro` | GPT |
+   | `deepseek`、`openkodo` | DeepSeek |
+   | 其他或无法识别 | DeepSeek |
+
+3. 左键拖动桌宠可移动位置；右键菜单可「跟随当前模型」「换装」「大小」（70% / 85% / 100% / 115% / 130% / 150%）或「回到输入框」。默认高度为 150 DIP，与参考猫娘约 146 DIP 的身体高度对齐。
+4. 手动「换装」只影响当前这次桌宠；「回到输入框」或重新拖动后恢复跟随当前模型。桌宠运行时切换模型，已打开的桌宠会自动换装。
+5. 透明区域可点击穿透；只有角色不透明像素会接收鼠标。桌宠关闭后，输入框上方的鲸鱼娘自动回来。
+
+桌宠由 Host 进程启动一个独立的 Windows WPF 窗口实现，不需要额外的 Electron 二进制或浏览器扩展；DSH 退出或插件卸载时桌宠会一并关闭。目前仅支持 Windows；其他平台仍可使用点击打开的余额 / 上下文面板。
+
 ## 安装
 
 从 [Releases](https://github.com/superZZZ101/openkodo-cockpit/releases/latest) 下载 `.tgz` 插件包，然后在 DSH 里安装：
 
 ```powershell
-dsh plugin --profile desktop add .\openkodo-cockpit-1.1.0.tgz
+dsh plugin --profile desktop add .\openkodo-cockpit-1.2.0.tgz
 ```
 
 也可以在 DSH 的插件安装入口直接填入该 `.tgz` 的下载链接。
@@ -40,6 +62,7 @@ dsh plugin --profile desktop add .\openkodo-cockpit-1.1.0.tgz
 2. 在对话输入框上方点击鲸鱼娘。
 3. 顶部可切换跟随当前会话或锁定某个最近会话，切换「实时 / 历史」，右上角刷新。
 4. 面板自动按当前模型显示对应余额：OpenKodo 模型显示模型配额池，doro.lat 提供商模型显示 doro.lat 余额，DeepSeek 模型显示对应的 DeepSeek 余额。
+5. 按住鲸鱼娘向外拖动可放到桌面；桌宠右键可以换装、缩放或收回输入框。
 
 ## 配置
 
@@ -62,6 +85,9 @@ dsh plugin --profile desktop add .\openkodo-cockpit-1.1.0.tgz
 | `balanceTimeoutMs` | `12000` | 余额接口单次请求超时 |
 | `doroCredentialKey` | `doro-balance/primary` | doro.lat 凭据记录键 |
 | `doroProviders` | `[gptdoro, dorogptastra]` | baseURL 自动识别之外还要按 doro.lat 处理的提供方 ID |
+| `petEnabled` | `true` | 是否允许把鲸鱼娘拖出为 Windows 桌面桌宠 |
+| `petHeight` | `150` | 桌宠 100% 时的窗口高度（DIP，100–560） |
+| `petPowerShellPath` | 自动 | 可选：指定运行 WPF 桌宠的 Windows PowerShell 路径 |
 
 ## 限制
 
@@ -71,3 +97,5 @@ dsh plugin --profile desktop add .\openkodo-cockpit-1.1.0.tgz
 - 历史为控制首次加载时间，只回放最多 `historyMaxSessions` 个会话（默认 48，活跃会话优先、其余按创建时间取最新），更早的会话不会进入热力图。
 - 上下文构成为活跃会话的实时投影；部分非活跃会话的历史上下文只能回退到最近一次请求用量。
 - 本插件不修改模型请求，不创建或吊销 API Key。
+- 桌宠仅支持 Windows 桌面版；输入框拖出和右键菜单由本地 WPF 窗口承载，macOS / Linux 不会出现桌宠。
+- 桌宠窗口使用 Windows PowerShell 5.1 + WPF，启动时需要 1–2 秒；如果系统禁用了本地脚本执行，可在 `petPowerShellPath` 指定 PowerShell 路径并确保允许执行。

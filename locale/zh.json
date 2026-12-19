@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "额度与上下文",
-    "description": "在对话框上方显示鲸鱼娘入口，点开后可查看按当前模型匹配的余额与配额：OpenKodo 5 小时 / 每周 / 月度额度、doro.lat 余额或 DeepSeek 余额，以及当前会话的上下文占用与构成、生成速度、缓存命中、最近推理步骤和近 14 周本地 Token 历史。余额由 Host 读取；历史只统计本机 DSH 会话。"
+    "description": "在对话框上方显示可换装的鲸鱼娘入口：点击查看按当前模型匹配的余额 / 配额（OpenKodo 5 小时 / 每周 / 月度、doro.lat、DeepSeek）、上下文占用、生成速度、缓存命中、最近推理步骤和近 14 周本地 Token 历史；按住拖出可变成透明置顶桌宠，内置 Claude、GPT、Gemini、DeepSeek 四套装扮，右键换装、缩放或收回。桌宠目前仅支持 Windows 桌面版。"
   }
 }

@@ -18,3 +18,5 @@
         doroProviders:
           - gptdoro
           - dorogptastra
+        petEnabled: true
+        petHeight: 150
