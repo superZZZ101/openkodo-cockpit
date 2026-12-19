@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
     const QUOTA_STORE_KEY = 'openkodo-cockpit:quota:v1';
     const QUOTA_STORE_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
     const OUTFIT_NAMES = ['claude', 'gpt', 'gemini', 'deepseek', 'original'];
-    const PET_LONG_PRESS_MS = 300;
+    const PET_DRAG_THRESHOLD_PX = 6;
     const PET_STATUS_POLL_MS = 1500;
     const PET_STATUS_POLL_ACTIVE_MS = 250;
     const PET_SYNC_MS = 1500;
@@ -25,7 +25,7 @@ window.__ModuleLoader__.load({
       refresh: '刷新',
       refreshTitle: '刷新额度、当前会话与历史',
       fabTitle: '打开额度与上下文',
-      petDragTitle: '长按拖出到桌面',
+      petDragTitle: '拖出到桌面',
       petFailed: '桌宠启动失败',
       petUnsupported: '桌宠仅支持 Windows 桌面版',
       live: '实时',
@@ -186,7 +186,7 @@ window.__ModuleLoader__.load({
       refresh: 'Refresh',
       refreshTitle: 'Refresh quota, session and history',
       fabTitle: 'Open quota and context',
-      petDragTitle: 'Long-press and drag to the desktop',
+      petDragTitle: 'Drag out to the desktop',
       petFailed: 'Could not start the desktop pet',
       petUnsupported: 'The desktop pet is available on Windows Desktop only',
       live: 'Live',
@@ -2168,7 +2168,6 @@ window.__ModuleLoader__.load({
           pointerId: null,
           suppressClick: false,
           gestureId: '',
-          holdTimer: 0,
           listeners: null,
           captureTarget: null,
           pressPromise: null,
@@ -2177,7 +2176,6 @@ window.__ModuleLoader__.load({
           const drag = petDragRef.current;
           const wasArmed = drag.armed;
           const gestureId = drag.gestureId;
-          if (drag.holdTimer) window.clearTimeout(drag.holdTimer);
           const listeners = drag.listeners;
           if (listeners) {
             window.removeEventListener('pointermove', listeners.move, true);
@@ -2567,10 +2565,6 @@ window.__ModuleLoader__.load({
 
         const cleanupPetGesture = () => {
           const drag = petDragRef.current;
-          if (drag.holdTimer) {
-            window.clearTimeout(drag.holdTimer);
-            drag.holdTimer = 0;
-          }
           const listeners = drag.listeners;
           if (listeners) {
             window.removeEventListener('pointermove', listeners.move, true);
@@ -2646,7 +2640,6 @@ window.__ModuleLoader__.load({
           const drag = petDragRef.current;
           if (!drag.active || drag.armed || drag.released) return;
           drag.armed = true;
-          drag.holdTimer = 0;
           drag.suppressClick = true;
           setPetDragging(true);
           const gestureId = drag.gestureId;
@@ -2703,11 +2696,15 @@ window.__ModuleLoader__.load({
           drag.lastY = drag.startY;
           drag.pointerId = event.pointerId;
           drag.gestureId = 'host-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
-          drag.holdTimer = window.setTimeout(beginPetArm, PET_LONG_PRESS_MS);
           const move = e => {
             if (!drag.active || e.pointerId !== drag.pointerId) return;
             if (Number.isFinite(e.screenX)) drag.lastX = e.screenX;
             if (Number.isFinite(e.screenY)) drag.lastY = e.screenY;
+            if (!drag.armed && !drag.released) {
+              const dx = drag.lastX - drag.startX;
+              const dy = drag.lastY - drag.startY;
+              if ((dx * dx) + (dy * dy) >= PET_DRAG_THRESHOLD_PX * PET_DRAG_THRESHOLD_PX) beginPetArm();
+            }
           };
           const up = e => {
             if (!drag.active || e.pointerId !== drag.pointerId) return;

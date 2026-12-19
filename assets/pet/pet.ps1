@@ -809,6 +809,12 @@ function Complete-DesktopPress {
   $script:activeGestureId = ''
   if (-not $moved) {
     $script:phase = 'desktop'
+    $script:window.Left = $script:desktopAnchorLeft
+    $script:window.Top = $script:desktopAnchorTop
+    if ($null -ne $script:scaleTransform) {
+      $script:scaleTransform.ScaleX = 1.05
+      $script:scaleTransform.ScaleY = 0.90
+    }
     Start-JellyRelease
     Write-StatusFile
     return
@@ -902,13 +908,11 @@ function Update-PetDesktopPress {
       Write-StatusFile
     }
   }
-  if ($script:pressMoved) {
-    $position = [System.Windows.Forms.Cursor]::Position
-    $scale = $script:pressDpiScale
-    if ($scale -le 0) { $scale = 1.0 }
-    $script:window.Left = $script:desktopAnchorLeft + (([double]$position.X - [double]$script:pressCursorPhysical.PhysicalX) / $scale)
-    $script:window.Top = $script:desktopAnchorTop + (([double]$position.Y - [double]$script:pressCursorPhysical.PhysicalY) / $scale)
-  }
+  $position = [System.Windows.Forms.Cursor]::Position
+  $scale = $script:pressDpiScale
+  if ($scale -le 0) { $scale = 1.0 }
+  $script:window.Left = $script:desktopAnchorLeft + (([double]$position.X - [double]$script:pressCursorPhysical.PhysicalX) / $scale)
+  $script:window.Top = $script:desktopAnchorTop + (([double]$position.Y - [double]$script:pressCursorPhysical.PhysicalY) / $scale)
   $down = (([PetNative.LayeredWindow]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0)
   if (-not $down) {
     Complete-DesktopPress
@@ -1024,10 +1028,15 @@ function Start-Pet {
   $image.Add_MouseLeftButtonDown({
     param($sender, $eventArgs)
     if ($script:closing -or $script:activePress) { return }
-    if ($script:phase -ne 'desktop') { return }
+    if ($script:phase -ne 'desktop' -and $script:phase -ne 'settle') { return }
     if ($eventArgs.ButtonState -ne [System.Windows.Input.MouseButtonState]::Pressed) { return }
     $point = $eventArgs.GetPosition($script:window)
     if (-not (Test-ImageAlpha $point.X $point.Y)) { return }
+    if ($script:phase -eq 'settle') {
+      $script:transitionType = ''
+      $script:transitionStart = [DateTime]::MinValue
+      $script:transitionDuration = 0
+    }
     $cursor = Get-CursorDipPoint
     $script:originPhase = 'desktop'
     $script:activeGestureId = 'pet-' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -1041,8 +1050,8 @@ function Start-Pet {
     $script:activePress = $true
     $script:phase = 'press'
     $script:jellyActive = $false
-    $script:scaleTransform.ScaleX = 1.06
-    $script:scaleTransform.ScaleY = 0.86
+    $script:scaleTransform.ScaleX = 1.0
+    $script:scaleTransform.ScaleY = 1.0
     Set-ClickThrough $false
     Write-StatusFile
     $eventArgs.Handled = $true
