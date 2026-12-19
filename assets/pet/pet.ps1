@@ -906,8 +906,8 @@ function Update-PetDesktopPress {
     $position = [System.Windows.Forms.Cursor]::Position
     $scale = $script:pressDpiScale
     if ($scale -le 0) { $scale = 1.0 }
-    $script:window.Left = $script:desktopAnchorLeft + (([double]$position.X - [double]$script:pressCursorPhysical.X) / $scale)
-    $script:window.Top = $script:desktopAnchorTop + (([double]$position.Y - [double]$script:pressCursorPhysical.Y) / $scale)
+    $script:window.Left = $script:desktopAnchorLeft + (([double]$position.X - [double]$script:pressCursorPhysical.PhysicalX) / $scale)
+    $script:window.Top = $script:desktopAnchorTop + (([double]$position.Y - [double]$script:pressCursorPhysical.PhysicalY) / $scale)
   }
   $down = (([PetNative.LayeredWindow]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0)
   if (-not $down) {

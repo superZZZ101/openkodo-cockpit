@@ -48,7 +48,7 @@
 从 [Releases](https://github.com/superZZZ101/openkodo-cockpit/releases/latest) 下载 `.tgz` 插件包，然后在 DSH 里安装：
 
 ```powershell
-dsh plugin --profile desktop add .\openkodo-cockpit-1.4.0.tgz
+dsh plugin --profile desktop add .\openkodo-cockpit-1.4.1.tgz
 ```
 
 也可以在 DSH 的插件安装入口直接填入该 `.tgz` 的下载链接。
