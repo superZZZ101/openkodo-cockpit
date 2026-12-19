@@ -1,0 +1,48 @@
+{
+  "name": "@local/openkodo-cockpit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenKodo quota, context window and inference history panel for DeepSeek Harness, opened from a whale-girl button above the composer.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/superZZZ101/openkodo-cockpit.git"
+  },
+  "homepage": "https://github.com/superZZZ101/openkodo-cockpit#readme",
+  "bugs": {
+    "url": "https://github.com/superZZZ101/openkodo-cockpit/issues"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "assets",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-model-selection",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  }
+}

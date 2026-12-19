@@ -1,0 +1,14 @@
+- insert:
+    - id: openkodo-cockpit
+      name: '@local/openkodo-cockpit'
+      config:
+        origin: https://api.openkodo.dev
+        usagePath: /api/plugin/usage
+        apiKeyRef: OPENKODO_API_KEY
+        requestTimeoutMs: 9000
+        requestDeadlineMs: 20000
+        retryCount: 3
+        quotaCacheMs: 20000
+        backgroundRefreshMs: 60000
+        historyCacheMs: 60000
+        historyMaxSessions: 48
