@@ -3,6 +3,8 @@
   [Parameter(Mandatory = $true)][string]$ControlPath,
   [Parameter(Mandatory = $true)][int]$ParentPid,
   [Parameter(Mandatory = $true)][string]$ReadyPath,
+  [Parameter(Mandatory = $true)][string]$StatusPath,
+  [Parameter(Mandatory = $true)][string]$CommandDir,
   [string]$OutfitDir = '',
   [double]$BaseHeight = 150
 )
@@ -14,16 +16,44 @@ if ([string]::IsNullOrWhiteSpace($OutfitDir)) {
 $script:StatePath = $StatePath
 $script:ControlPath = $ControlPath
 $script:ReadyPath = $ReadyPath
+$script:StatusPath = $StatusPath
+$script:CommandDir = $CommandDir
 $script:ParentPid = $ParentPid
 $script:OutfitDir = $OutfitDir
 $script:BaseHeight = [Math]::Max(100, $BaseHeight)
 $script:closing = $false
+$script:initialized = $false
 $script:menuOpen = $false
-$script:dragging = $false
+$script:phase = 'dock'
+$script:originPhase = 'dock'
+$script:activeGestureId = ''
+$script:pointer = $null
+$script:pressStartPointer = $null
+$script:dockRect = $null
+$script:activePress = $false
+$script:pressMoved = $false
+$script:hostPressButtonDown = $false
+$script:hostPressStartedAt = [DateTime]::MinValue
+$script:desktopAnchorLeft = 0.0
+$script:desktopAnchorTop = 0.0
+$script:pressCursorPhysical = $null
+$script:pressDpiScale = 1.0
+$script:transitionType = ''
+$script:transitionStart = [DateTime]::MinValue
+$script:transitionDuration = 0
+$script:transitionStartLeft = 0.0
+$script:transitionStartTop = 0.0
+$script:transitionEndLeft = 0.0
+$script:transitionEndTop = 0.0
+$script:lastCommandSeq = 0
+$script:lastStateRead = [DateTime]::MinValue
+$script:lastParentCheck = [DateTime]::MinValue
+$script:lastTickClickThrough = [DateTime]::MinValue
 $script:clickThrough = $null
 $script:window = $null
 $script:image = $null
 $script:menu = $null
+$script:timer = $null
 $script:followItem = $null
 $script:outfitMenuItems = @{}
 $script:sizeMenuItems = @{}
@@ -54,14 +84,9 @@ $script:scalePercent = 100
 $script:modelLabel = ''
 $script:providerLabel = ''
 $script:scaleTransform = $null
-$script:pressActive = $false
-$script:pressCursor = $null
-$script:pressLeft = 0
-$script:pressTop = 0
-$script:pressDpiScale = 1.0
 $script:jellyActive = $false
 $script:jellyStart = [DateTime]::MinValue
-$script:lastParentCheck = [DateTime]::MinValue
+$script:jellyFirst = $false
 $script:utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
 function Write-ReadyFile([string]$text) {
@@ -148,6 +173,76 @@ function Get-OutfitBitmap([string]$name) {
   return $entry
 }
 
+function Get-PetDpiScale {
+  if ($script:window -eq $null) { return 1.0 }
+  try {
+    $hwnd = [System.Windows.Interop.WindowInteropHelper]::new($script:window).Handle
+    if ($hwnd -eq [IntPtr]::Zero) { return 1.0 }
+    $dpi = [PetNative.LayeredWindow]::GetDpiForWindow($hwnd)
+    if ($dpi -le 0) { return 1.0 }
+    return ([double]$dpi / 96.0)
+  } catch {
+    return 1.0
+  }
+}
+
+function Get-CursorDipPoint {
+  $position = [System.Windows.Forms.Cursor]::Position
+  $scale = Get-PetDpiScale
+  if ($scale -le 0) { $scale = 1.0 }
+  return @{
+    X = ([double]$position.X / $scale)
+    Y = ([double]$position.Y / $scale)
+    PhysicalX = [int]$position.X
+    PhysicalY = [int]$position.Y
+    Scale = [double]$scale
+  }
+}
+
+function Convert-PointerValue($value) {
+  if ($null -eq $value) { return $null }
+  if ($null -eq $value.x -or $null -eq $value.y) { return $null }
+  try {
+    $x = [double]$value.x
+    $y = [double]$value.y
+  } catch {
+    return $null
+  }
+  if ([double]::IsNaN($x) -or [double]::IsInfinity($x) -or [double]::IsNaN($y) -or [double]::IsInfinity($y)) {
+    return $null
+  }
+  return @{ X = $x; Y = $y }
+}
+
+function Convert-DockRectValue($value) {
+  if ($null -eq $value) { return $null }
+  if ($null -eq $value.x -or $null -eq $value.y -or $null -eq $value.width -or $null -eq $value.height) {
+    return $null
+  }
+  try {
+    $x = [double]$value.x
+    $y = [double]$value.y
+    $width = [double]$value.width
+    $height = [double]$value.height
+  } catch {
+    return $null
+  }
+  if ([double]::IsNaN($x) -or [double]::IsNaN($y) -or [double]::IsNaN($width) -or [double]::IsNaN($height)) { return $null }
+  if ($width -le 0 -or $height -le 0) { return $null }
+  return @{ x = $x; y = $y; width = $width; height = $height }
+}
+
+function Test-PointInDock([double]$x, [double]$y, [double]$margin) {
+  if ($null -eq $script:dockRect) { return $false }
+  $rect = $script:dockRect
+  return (
+    $x -ge ([double]$rect.x - $margin) -and
+    $x -le ([double]$rect.x + [double]$rect.width + $margin) -and
+    $y -ge ([double]$rect.y - $margin) -and
+    $y -le ([double]$rect.y + [double]$rect.height + $margin)
+  )
+}
+
 function Test-ImageAlpha([double]$localX, [double]$localY) {
   if ($script:currentPixels -eq $null -or $script:currentWidth -le 0 -or $script:currentHeight -le 0) {
     return $false
@@ -188,7 +283,11 @@ function Set-ClickThrough([bool]$ignore) {
   if ($script:window -eq $null) { return }
   if ($script:clickThrough -eq $ignore) { return }
   $script:clickThrough = $ignore
-  $hwnd = [System.Windows.Interop.WindowInteropHelper]::new($script:window).Handle
+  try {
+    $hwnd = [System.Windows.Interop.WindowInteropHelper]::new($script:window).Handle
+  } catch {
+    return
+  }
   if ($hwnd -eq [IntPtr]::Zero) { return }
   $style = [PetNative.LayeredWindow]::GetWindowLong($hwnd, -20)
   if ($ignore) {
@@ -200,9 +299,28 @@ function Set-ClickThrough([bool]$ignore) {
 }
 
 function Update-ClickThrough {
-  if ($script:window -eq $null -or $script:closing -or $script:menuOpen -or $script:dragging -or $script:jellyActive) { return }
+  if ($script:window -eq $null -or $script:closing) { return }
+  if ($script:phase -eq 'dock' -or $script:phase -eq 'return') {
+    Set-ClickThrough $true
+    return
+  }
+  if ($script:phase -eq 'press' -or $script:phase -eq 'air') {
+    Set-ClickThrough $false
+    return
+  }
+  if ($script:menuOpen -or $script:activePress -or $script:jellyActive) { return }
   $opaque = Test-CursorOpaque
   Set-ClickThrough (-not $opaque)
+}
+
+function Start-JellyRelease {
+  if ($script:scaleTransform -eq $null) { return }
+  $sx = [double]$script:scaleTransform.ScaleX
+  $sy = [double]$script:scaleTransform.ScaleY
+  if ([Math]::Abs($sx - 1.0) -gt 0.001 -or [Math]::Abs($sy - 1.0) -gt 0.001) {
+    $script:jellyStart = [DateTime]::UtcNow
+    $script:jellyActive = $true
+  }
 }
 
 function Update-PetJelly {
@@ -223,27 +341,66 @@ function Update-PetJelly {
   $script:scaleTransform.ScaleY = 1.0 - (0.14 * $decay * $osc)
 }
 
-function Update-PetDragFromCursor {
-  if (-not $script:pressActive -or $script:window -eq $null) { return }
-  $cursor = [System.Windows.Forms.Cursor]::Position
-  if ($script:pressCursor -eq $null) { return }
-  $scale = $script:pressDpiScale
-  if ($scale -le 0) { $scale = 1.0 }
-  $script:window.Left = $script:pressLeft + (($cursor.X - $script:pressCursor.X) / $scale)
-  $script:window.Top = $script:pressTop + (($cursor.Y - $script:pressCursor.Y) / $scale)
-}
-
-function Stop-PetPress {
-  if (-not $script:pressActive) { return }
-  $script:pressActive = $false
-  $script:dragging = $false
+function Write-StatusFile {
+  if ($script:window -eq $null) { return }
   try {
-    [void]$script:window.ReleaseMouseCapture()
+    $visible = $false
+    try { $visible = [bool]$script:window.IsVisible } catch {}
+    $pointerValue = $null
+    if ($null -ne $script:pointer) {
+      $pointerValue = @{ x = [double]$script:pointer.X; y = [double]$script:pointer.Y }
+    }
+    $dockValue = $null
+    if ($null -ne $script:dockRect) {
+      $dockValue = @{
+        x = [double]$script:dockRect.x
+        y = [double]$script:dockRect.y
+        width = [double]$script:dockRect.width
+        height = [double]$script:dockRect.height
+      }
+    }
+    $status = @{
+      phase = [string]$script:phase
+      visible = $visible
+      originPhase = [string]$script:originPhase
+      pointer = $pointerValue
+      dockRect = $dockValue
+      windowPos = @{
+        x = [double]$script:window.Left
+        y = [double]$script:window.Top
+        width = [double]$script:window.Width
+        height = [double]$script:window.Height
+      }
+      activeGestureId = [string]$script:activeGestureId
+      lastCommandSeq = [long]$script:lastCommandSeq
+      updatedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    }
+    $json = $status | ConvertTo-Json -Depth 6 -Compress
+    [System.IO.File]::WriteAllText($script:StatusPath, $json, $script:utf8NoBom)
   } catch {
   }
-  $script:jellyStart = [DateTime]::UtcNow
-  $script:jellyActive = $true
-  Update-ClickThrough
+}
+
+function Show-PetWindow {
+  if ($script:window -eq $null) { return }
+  try {
+    if (-not $script:window.IsVisible) {
+      $script:window.Show()
+    }
+    $script:window.Opacity = 1.0
+    $script:window.Topmost = $true
+  } catch {
+  }
+}
+
+function Hide-PetWindow {
+  if ($script:window -eq $null) { return }
+  try {
+    if ($script:window.IsVisible) {
+      $script:window.Hide()
+    }
+  } catch {
+  }
 }
 
 function Update-PetLayout {
@@ -326,6 +483,12 @@ function Set-ManualOutfit([string]$name) {
   Update-DisplayedOutfit
 }
 
+function Clear-ManualOutfit {
+  if (-not [string]::IsNullOrWhiteSpace($script:manualOutfit)) {
+    Set-ManualOutfit ''
+  }
+}
+
 function Read-StateFile {
   if (-not (Test-Path -LiteralPath $script:StatePath)) { return }
   try {
@@ -337,6 +500,10 @@ function Read-StateFile {
       }
       if ($null -ne $data.modelName) { $script:modelLabel = [string]$data.modelName }
       if ($null -ne $data.providerName) { $script:providerLabel = [string]$data.providerName }
+      if ($null -ne $data.dockRect) {
+        $rect = Convert-DockRectValue $data.dockRect
+        if ($null -ne $rect) { $script:dockRect = $rect }
+      }
       Update-DisplayedOutfit
     }
   } catch {
@@ -371,6 +538,9 @@ function Test-ParentAlive {
 function Close-Pet {
   if ($script:closing) { return }
   $script:closing = $true
+  if ($script:timer -ne $null) {
+    try { $script:timer.Stop() } catch {}
+  }
   if ($script:menu -ne $null) {
     try { $script:menu.IsOpen = $false } catch {}
   }
@@ -432,7 +602,7 @@ function New-PetMenu {
   $closeItem.Header = '回到输入框'
   $closeItem.Add_Click({
     param($sender, $eventArgs)
-    Close-Pet
+    Start-PetReturn 'menu-return'
   })
   $menu.Items.Add($closeItem) | Out-Null
 
@@ -455,28 +625,338 @@ function New-PetMenu {
   return $menu
 }
 
-function Place-NearCursor {
-  if ($script:window -eq $null) { return }
-  $hwnd = [System.Windows.Interop.WindowInteropHelper]::new($script:window).Handle
-  $dpi = [PetNative.LayeredWindow]::GetDpiForWindow($hwnd)
-  if ($dpi -le 0) { $dpi = 96 }
-  $scale = $dpi / 96.0
-  $cursor = [System.Windows.Forms.Cursor]::Position
-  $screen = [System.Windows.Forms.Screen]::FromPoint([System.Drawing.Point]::new($cursor.X, $cursor.Y))
+function Get-WorkAreaDipForPoint($pointer) {
+  $scale = Get-PetDpiScale
+  if ($scale -le 0) { $scale = 1.0 }
+  $physicalX = [int][Math]::Round([double]$pointer.X * $scale)
+  $physicalY = [int][Math]::Round([double]$pointer.Y * $scale)
+  $screen = [System.Windows.Forms.Screen]::FromPoint([System.Drawing.Point]::new($physicalX, $physicalY))
   $area = $screen.WorkingArea
-  $width = [double]$script:window.Width
-  $height = [double]$script:window.Height
-  $left = ($cursor.X / $scale) - ($width / 2.0)
-  $anchorY = $script:marginTop + ($script:visibleHeight * 0.45)
-  $top = ($cursor.Y / $scale) - $anchorY
-  $minLeft = $area.Left / $scale
-  $maxLeft = ($area.Right / $scale) - $width
-  $minTop = $area.Top / $scale
-  $maxTop = ($area.Bottom / $scale) - $height
+  return @{
+    Left = ([double]$area.Left / $scale)
+    Top = ([double]$area.Top / $scale)
+    Width = ([double]$area.Width / $scale)
+    Height = ([double]$area.Height / $scale)
+  }
+}
+
+function Get-PetAnchorOffset {
+  return @{
+    X = ([double]$script:window.Width / 2.0)
+    Y = ([double]$script:marginTop + ([double]$script:visibleHeight * 0.45))
+  }
+}
+
+function Set-PetWindowAtPointer($pointer) {
+  if ($script:window -eq $null -or $pointer -eq $null) { return }
+  $anchor = Get-PetAnchorOffset
+  $left = [double]$pointer.X - [double]$anchor.X
+  $top = [double]$pointer.Y - [double]$anchor.Y
+  $area = Get-WorkAreaDipForPoint $pointer
+  $minLeft = [double]$area.Left
+  $maxLeft = [double]$area.Left + [double]$area.Width - [double]$script:window.Width
+  $minTop = [double]$area.Top
+  $maxTop = [double]$area.Top + [double]$area.Height - [double]$script:window.Height
   if ($maxLeft -lt $minLeft) { $maxLeft = $minLeft }
   if ($maxTop -lt $minTop) { $maxTop = $minTop }
-  $script:window.Left = [Math]::Min([Math]::Max($left, $minLeft), $maxLeft)
-  $script:window.Top = [Math]::Min([Math]::Max($top, $minTop), $maxTop)
+  $script:window.Left = [Math]::Round([Math]::Min([Math]::Max($left, $minLeft), $maxLeft), 2)
+  $script:window.Top = [Math]::Round([Math]::Min([Math]::Max($top, $minTop), $maxTop), 2)
+}
+
+function Get-DockSeatPosition {
+  if ($null -eq $script:dockRect -or $script:window -eq $null) { return $null }
+  $rect = $script:dockRect
+  $anchor = Get-PetAnchorOffset
+  return @{
+    Left = ([double]$rect.x + ([double]$rect.width / 2.0) - [double]$anchor.X)
+    Top = ([double]$rect.y + [double]$rect.height - [double]$anchor.Y - ([double]$script:visibleHeight * 0.32))
+  }
+}
+
+function Start-PetReturn([string]$reason) {
+  if ($script:phase -eq 'dock') { return }
+  if ($script:phase -eq 'return') { return }
+  Clear-ManualOutfit
+  $script:transitionType = 'return'
+  $script:transitionStart = [DateTime]::UtcNow
+  $script:transitionDuration = 180
+  $script:transitionStartLeft = [double]$script:window.Left
+  $script:transitionStartTop = [double]$script:window.Top
+  $script:transitionEndLeft = $script:transitionStartLeft
+  $script:transitionEndTop = $script:transitionStartTop
+  $seat = Get-DockSeatPosition
+  if ($seat -ne $null) {
+    $script:transitionEndLeft = [double]$seat.Left
+    $script:transitionEndTop = [double]$seat.Top
+  }
+  $script:activePress = $false
+  $script:pressMoved = $false
+  $script:activeGestureId = ''
+  $script:originPhase = 'dock'
+  $script:phase = 'return'
+  Set-ClickThrough $true
+  Write-StatusFile
+}
+
+function Start-PetSettle {
+  $script:transitionType = 'settle'
+  $script:transitionStart = [DateTime]::UtcNow
+  $script:transitionDuration = 260
+  $script:phase = 'settle'
+  $script:activePress = $false
+  $script:pressMoved = $false
+  $script:activeGestureId = ''
+  Start-JellyRelease
+  Write-StatusFile
+}
+
+function Invoke-PetPress($cmd) {
+  $dockRect = Convert-DockRectValue $cmd.dockRect
+  if ($null -ne $dockRect) { $script:dockRect = $dockRect }
+  if ($cmd.autoOutfit -and ($script:outfitNames -contains [string]$cmd.autoOutfit)) {
+    $script:autoOutfit = [string]$cmd.autoOutfit
+  } elseif ($cmd.outfit -and ($script:outfitNames -contains [string]$cmd.outfit)) {
+    $script:autoOutfit = [string]$cmd.outfit
+  }
+  if ($null -ne $cmd.modelName) { $script:modelLabel = [string]$cmd.modelName }
+  if ($null -ne $cmd.providerName) { $script:providerLabel = [string]$cmd.providerName }
+  Update-DisplayedOutfit
+  if ($script:phase -ne 'dock') { return }
+
+  $pointer = Convert-PointerValue $cmd.pointer
+  if ($pointer -eq $null) {
+    $cursor = Get-CursorDipPoint
+    $pointer = @{ X = [double]$cursor.X; Y = [double]$cursor.Y }
+  }
+  $script:originPhase = 'dock'
+  $script:activeGestureId = [string]$cmd.gestureId
+  $script:pointer = $pointer
+  $script:pressStartPointer = $pointer
+  $script:pressMoved = $false
+  $script:activePress = $true
+  $script:hostPressButtonDown = (([PetNative.LayeredWindow]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0)
+  $script:hostPressStartedAt = [DateTime]::UtcNow
+  $script:phase = 'press'
+  Set-PetWindowAtPointer $pointer
+  Show-PetWindow
+  Set-ClickThrough $false
+  Write-StatusFile
+}
+
+function Invoke-PetRelease($cmd) {
+  $pointer = Convert-PointerValue $cmd.pointer
+  if ($pointer -eq $null) {
+    $cursor = Get-CursorDipPoint
+    $pointer = @{ X = [double]$cursor.X; Y = [double]$cursor.Y }
+  }
+  $script:pointer = $pointer
+  if ($script:phase -eq 'press') {
+    if ($script:originPhase -eq 'desktop') {
+      Complete-DesktopPress
+      return
+    }
+    Start-PetReturn 'release-noop'
+    return
+  }
+  if ($script:phase -eq 'air') {
+    if (Test-PointInDock ([double]$pointer.X) ([double]$pointer.Y) 18.0) {
+      Start-PetReturn 'release-snap-return'
+    } else {
+      Start-PetSettle
+    }
+    return
+  }
+}
+
+function Invoke-PetCancel($cmd) {
+  if ($script:phase -eq 'press' -or $script:phase -eq 'air') {
+    if ($script:originPhase -eq 'desktop') {
+      $script:window.Left = $script:desktopAnchorLeft
+      $script:window.Top = $script:desktopAnchorTop
+      $script:phase = 'desktop'
+      $script:activePress = $false
+      $script:pressMoved = $false
+      $script:activeGestureId = ''
+      Start-JellyRelease
+      Write-StatusFile
+      return
+    }
+    Start-PetReturn 'cancel'
+    return
+  }
+  if ($script:phase -eq 'settle' -or $script:phase -eq 'return') {
+    if ($script:originPhase -eq 'desktop') {
+      $script:window.Left = $script:desktopAnchorLeft
+      $script:window.Top = $script:desktopAnchorTop
+      $script:phase = 'desktop'
+      $script:activePress = $false
+      $script:pressMoved = $false
+      $script:activeGestureId = ''
+      Write-StatusFile
+      return
+    }
+    Start-PetReturn 'cancel'
+  }
+}
+
+function Complete-DesktopPress {
+  $cursor = Get-CursorDipPoint
+  $pointer = @{ X = [double]$cursor.X; Y = [double]$cursor.Y }
+  $script:pointer = $pointer
+  $moved = [bool]$script:pressMoved
+  $script:activePress = $false
+  $script:pressMoved = $false
+  $script:activeGestureId = ''
+  if (-not $moved) {
+    $script:phase = 'desktop'
+    Start-JellyRelease
+    Write-StatusFile
+    return
+  }
+  if (Test-PointInDock ([double]$pointer.X) ([double]$pointer.Y) 18.0) {
+    Start-PetReturn 'drag-back-return'
+  } else {
+    Start-PetSettle
+  }
+}
+
+function Update-PetTransition {
+  if ($script:transitionType -eq '' -or $script:transitionDuration -le 0) { return }
+  $elapsed = ([DateTime]::UtcNow - $script:transitionStart).TotalMilliseconds
+  if ($script:transitionType -eq 'return') {
+    if ($elapsed -ge $script:transitionDuration) {
+      $script:phase = 'dock'
+      $script:originPhase = 'dock'
+      $script:transitionType = ''
+      $script:activePress = $false
+      $script:pressMoved = $false
+      $script:activeGestureId = ''
+      Hide-PetWindow
+      Set-ClickThrough $true
+      Write-StatusFile
+      return
+    }
+    $progress = [Math]::Min(1.0, [Math]::Max(0.0, $elapsed / $script:transitionDuration))
+    $ease = 1.0 - [Math]::Pow(1.0 - $progress, 3.0)
+    $script:window.Left = $script:transitionStartLeft + (($script:transitionEndLeft - $script:transitionStartLeft) * $ease)
+    $script:window.Top = $script:transitionStartTop + (($script:transitionEndTop - $script:transitionStartTop) * $ease)
+    return
+  }
+  if ($script:transitionType -eq 'settle') {
+    if ($elapsed -ge $script:transitionDuration) {
+      $script:phase = 'desktop'
+      $script:originPhase = 'desktop'
+      $script:transitionType = ''
+      Write-StatusFile
+    }
+  }
+}
+
+function Update-PetHostDrag {
+  if (-not $script:activePress -or $script:originPhase -ne 'dock') { return }
+  if ($script:phase -ne 'press' -and $script:phase -ne 'air') { return }
+  $cursor = Get-CursorDipPoint
+  $pointer = @{ X = [double]$cursor.X; Y = [double]$cursor.Y }
+  $script:pointer = $pointer
+  if ($script:phase -eq 'press') {
+    $dx = [double]$pointer.X - [double]$script:pressStartPointer.X
+    $dy = [double]$pointer.Y - [double]$script:pressStartPointer.Y
+    $distance = [Math]::Sqrt(($dx * $dx) + ($dy * $dy))
+    $leftDock = -not (Test-PointInDock ([double]$pointer.X) ([double]$pointer.Y) 0.0)
+    if ($distance -ge 6.0 -or $leftDock) {
+      $script:pressMoved = $true
+      $script:phase = 'air'
+      Write-StatusFile
+    }
+  }
+  Set-PetWindowAtPointer $pointer
+  if ($script:hostPressButtonDown) {
+    $elapsed = ([DateTime]::UtcNow - $script:hostPressStartedAt).TotalMilliseconds
+    $down = (([PetNative.LayeredWindow]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0)
+    if ($elapsed -gt 80 -and -not $down) {
+      $script:hostPressButtonDown = $false
+      $script:pointer = $pointer
+      if ($script:phase -eq 'press') {
+        Start-PetReturn 'release-fallback-noop'
+      } elseif (Test-PointInDock ([double]$pointer.X) ([double]$pointer.Y) 18.0) {
+        Start-PetReturn 'release-fallback-snap'
+      } else {
+        Start-PetSettle
+      }
+    }
+  }
+}
+
+function Update-PetDesktopPress {
+  if (-not $script:activePress -or $script:originPhase -ne 'desktop') { return }
+  if ($script:phase -ne 'press' -and $script:phase -ne 'air') { return }
+  $cursor = Get-CursorDipPoint
+  $pointer = @{ X = [double]$cursor.X; Y = [double]$cursor.Y }
+  $script:pointer = $pointer
+  if ($script:phase -eq 'press') {
+    $dx = [double]$pointer.X - [double]$script:pressStartPointer.X
+    $dy = [double]$pointer.Y - [double]$script:pressStartPointer.Y
+    if ([Math]::Sqrt(($dx * $dx) + ($dy * $dy)) -ge 6.0) {
+      $script:pressMoved = $true
+      $script:phase = 'air'
+      Write-StatusFile
+    }
+  }
+  if ($script:pressMoved) {
+    $position = [System.Windows.Forms.Cursor]::Position
+    $scale = $script:pressDpiScale
+    if ($scale -le 0) { $scale = 1.0 }
+    $script:window.Left = $script:desktopAnchorLeft + (([double]$position.X - [double]$script:pressCursorPhysical.X) / $scale)
+    $script:window.Top = $script:desktopAnchorTop + (([double]$position.Y - [double]$script:pressCursorPhysical.Y) / $scale)
+  }
+  $down = (([PetNative.LayeredWindow]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0)
+  if (-not $down) {
+    Complete-DesktopPress
+  }
+}
+
+function Process-PetCommands {
+  if (-not (Test-Path -LiteralPath $script:CommandDir)) { return }
+  $files = @()
+  try {
+    $files = [System.IO.Directory]::GetFiles($script:CommandDir, 'cmd-*.json')
+  } catch {
+    return
+  }
+  if ($files.Length -eq 0) { return }
+  [Array]::Sort($files, [System.StringComparer]::Ordinal)
+  $changed = $false
+  foreach ($file in $files) {
+    $cmd = $null
+    try {
+      $raw = [System.IO.File]::ReadAllText($file)
+      $cmd = $raw | ConvertFrom-Json
+    } catch {
+      $cmd = $null
+    } finally {
+      try { [System.IO.File]::Delete($file) } catch {}
+    }
+    if ($cmd -eq $null) { continue }
+    [long]$seq = 0
+    try {
+      if ($null -ne $cmd.seq) { $seq = [long]$cmd.seq }
+    } catch {
+      $seq = 0
+    }
+    if ($seq -le $script:lastCommandSeq) { continue }
+    $script:lastCommandSeq = $seq
+    $changed = $true
+    try {
+      switch ([string]$cmd.type) {
+        'press' { Invoke-PetPress $cmd }
+        'release' { Invoke-PetRelease $cmd }
+        'cancel' { Invoke-PetCancel $cmd }
+      }
+    } catch {
+      try { [Console]::Error.WriteLine('pet command error: ' + $_.Exception.Message) } catch {}
+    }
+  }
+  if ($changed) { Write-StatusFile }
 }
 
 function Start-Pet {
@@ -490,6 +970,10 @@ function Start-Pet {
   try { [void][PetNative.LayeredWindow]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch {}
   try { [void][PetNative.LayeredWindow]::SetProcessDPIAware() } catch {}
 
+  foreach ($name in $script:outfitNames) {
+    [void](Get-OutfitBitmap $name)
+  }
+
   $window = New-Object System.Windows.Window
   $window.WindowStyle = [System.Windows.WindowStyle]::None
   $window.AllowsTransparency = $true
@@ -502,6 +986,8 @@ function Start-Pet {
   $window.SizeToContent = [System.Windows.SizeToContent]::Manual
   $window.Opacity = 0
   $window.UseLayoutRounding = $true
+  $window.Left = 0
+  $window.Top = 0
 
   $image = New-Object System.Windows.Controls.Image
   $image.Stretch = [System.Windows.Media.Stretch]::Uniform
@@ -537,40 +1023,28 @@ function Start-Pet {
 
   $image.Add_MouseLeftButtonDown({
     param($sender, $eventArgs)
-    if ($script:pressActive) { return }
+    if ($script:closing -or $script:activePress) { return }
+    if ($script:phase -ne 'desktop') { return }
     if ($eventArgs.ButtonState -ne [System.Windows.Input.MouseButtonState]::Pressed) { return }
     $point = $eventArgs.GetPosition($script:window)
     if (-not (Test-ImageAlpha $point.X $point.Y)) { return }
-    $hwnd = [System.Windows.Interop.WindowInteropHelper]::new($script:window).Handle
-    $dpi = [PetNative.LayeredWindow]::GetDpiForWindow($hwnd)
-    if ($dpi -le 0) { $dpi = 96 }
-    $script:pressActive = $true
-    $script:dragging = $true
-    $script:pressCursor = [System.Windows.Forms.Cursor]::Position
-    $script:pressLeft = [double]$script:window.Left
-    $script:pressTop = [double]$script:window.Top
-    $script:pressDpiScale = $dpi / 96.0
-    Set-ClickThrough $false
+    $cursor = Get-CursorDipPoint
+    $script:originPhase = 'desktop'
+    $script:activeGestureId = 'pet-' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $script:pressStartPointer = @{ X = [double]$cursor.X; Y = [double]$cursor.Y }
+    $script:pointer = @{ X = [double]$cursor.X; Y = [double]$cursor.Y }
+    $script:desktopAnchorLeft = [double]$script:window.Left
+    $script:desktopAnchorTop = [double]$script:window.Top
+    $script:pressCursorPhysical = $cursor
+    $script:pressDpiScale = [double]$cursor.Scale
+    $script:pressMoved = $false
+    $script:activePress = $true
+    $script:phase = 'press'
     $script:jellyActive = $false
     $script:scaleTransform.ScaleX = 1.06
     $script:scaleTransform.ScaleY = 0.86
-    $eventArgs.Handled = $true
-  })
-
-  $window.Add_MouseMove({
-    param($sender, $eventArgs)
-    if (-not $script:pressActive) { return }
-    if ($eventArgs.LeftButton -ne [System.Windows.Input.MouseButtonState]::Pressed) {
-      Stop-PetPress
-      return
-    }
-    Update-PetDragFromCursor
-  })
-
-  $window.Add_MouseLeftButtonUp({
-    param($sender, $eventArgs)
-    if (-not $script:pressActive) { return }
-    Stop-PetPress
+    Set-ClickThrough $false
+    Write-StatusFile
     $eventArgs.Handled = $true
   })
 
@@ -582,13 +1056,19 @@ function Start-Pet {
   })
 
   $window.Add_Loaded({
+    if ($script:initialized) { return }
+    $script:initialized = $true
     try {
       Read-StateFile
       Read-ControlFile
       Update-DisplayedOutfit
-      Place-NearCursor
-      $script:window.Opacity = 1
+      $script:phase = 'dock'
+      $script:originPhase = 'dock'
+      Hide-PetWindow
+      $script:window.Opacity = 1.0
+      $script:window.Topmost = $true
       Update-PetTooltip
+      Write-StatusFile
       Write-ReadyFile 'ready'
     } catch {
       $position = ''
@@ -602,29 +1082,35 @@ function Start-Pet {
   })
 
   $timer = New-Object System.Windows.Threading.DispatcherTimer
-  $timer.Interval = [TimeSpan]::FromMilliseconds(30)
+  $timer.Interval = [TimeSpan]::FromMilliseconds(16)
   $timer.Add_Tick({
     if ($script:closing) { return }
-    Update-PetJelly
-    if ($script:pressActive) {
-      $pressed = ([PetNative.LayeredWindow]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0
-      if (-not $pressed) {
-        Stop-PetPress
-      } else {
-        Update-PetDragFromCursor
-      }
-    }
     $now = [DateTime]::UtcNow
-    if (($now - $script:lastParentCheck).TotalMilliseconds -ge 1000) {
-      $script:lastParentCheck = $now
-      if (-not (Test-ParentAlive)) {
-        Close-Pet
-        return
+    try {
+      Process-PetCommands
+      Update-PetTransition
+      Update-PetHostDrag
+      Update-PetDesktopPress
+      Update-PetJelly
+      if (($now - $script:lastStateRead).TotalMilliseconds -ge 500) {
+        $script:lastStateRead = $now
+        Read-StateFile
+        Read-ControlFile
       }
-      Read-StateFile
-      Read-ControlFile
+      if (($now - $script:lastParentCheck).TotalMilliseconds -ge 1000) {
+        $script:lastParentCheck = $now
+        if (-not (Test-ParentAlive)) {
+          Close-Pet
+          return
+        }
+      }
+      if (($now - $script:lastTickClickThrough).TotalMilliseconds -ge 30) {
+        $script:lastTickClickThrough = $now
+        Update-ClickThrough
+      }
+    } catch {
+      try { [Console]::Error.WriteLine('pet tick error: ' + $_.Exception.Message) } catch {}
     }
-    Update-ClickThrough
   })
   $timer.Start()
   $script:timer = $timer

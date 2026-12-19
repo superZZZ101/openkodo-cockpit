@@ -57,7 +57,11 @@ export function apply(ctx, rawConfig) {
     url.searchParams.get('refresh') === '1',
   ));
   route('/api/openkodo-cockpit/pet/status', () => pet.status());
+  route('/api/openkodo-cockpit/pet/warm', (_url, body) => pet.warm(body), { methods: ['POST'] });
   route('/api/openkodo-cockpit/pet/open', (_url, body) => pet.open(body), { methods: ['POST'] });
+  route('/api/openkodo-cockpit/pet/press', (_url, body) => pet.press(body), { methods: ['POST'] });
+  route('/api/openkodo-cockpit/pet/release', (_url, body) => pet.release(body), { methods: ['POST'] });
+  route('/api/openkodo-cockpit/pet/cancel', (_url, body) => pet.cancel(body), { methods: ['POST'] });
   route('/api/openkodo-cockpit/pet/sync', (_url, body) => pet.sync(body), { methods: ['POST'] });
   route('/api/openkodo-cockpit/pet/close', () => pet.close(), { methods: ['POST'] });
 
