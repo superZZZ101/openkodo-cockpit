@@ -599,7 +599,7 @@ function New-PetMenu {
   $menu.Items.Add($separator) | Out-Null
 
   $closeItem = New-Object System.Windows.Controls.MenuItem
-  $closeItem.Header = '回到输入框'
+  $closeItem.Header = '回到右下角'
   $closeItem.Add_Click({
     param($sender, $eventArgs)
     Start-PetReturn 'menu-return'

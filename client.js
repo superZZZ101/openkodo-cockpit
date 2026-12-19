@@ -799,20 +799,20 @@ window.__ModuleLoader__.load({
         outline: 2px solid var(--okc-accent); outline-offset: 2px;
       }
 
-      /* Whale-girl button perched on the composer's top edge */
+      /* Whale-girl button docked at the bottom-right corner of the window */
       .okc-fab {
-        position: absolute; top: -76px; left: 50%;
+        position: fixed; right: 22px; bottom: 18px;
         width: 86px; height: 84px; padding: 0; border: 0; background: transparent;
-        transform: translateX(-50%); transform-origin: center bottom;
+        transform-origin: center bottom;
         display: flex; align-items: flex-end; justify-content: center;
-        cursor: grab; z-index: 8; -webkit-tap-highlight-color: transparent;
+        cursor: grab; z-index: 12; -webkit-tap-highlight-color: transparent;
         touch-action: none; user-select: none;
         filter: drop-shadow(0 7px 10px rgba(0,0,0,.28));
         transition: transform .18s ease, filter .18s ease, opacity .1s ease;
       }
-      .okc-fab:hover { transform: translateX(-50%) translateY(-3px) scale(1.04); filter: drop-shadow(0 10px 14px rgba(0,0,0,.34)); }
+      .okc-fab:hover { transform: translateY(-3px) scale(1.04); filter: drop-shadow(0 10px 14px rgba(0,0,0,.34)); }
       .okc-fab:active, .okc-fab.is-hidden { cursor: grabbing; }
-      .okc-fab:active { transform: translateX(-50%) translateY(0) scale(.98); }
+      .okc-fab:active { transform: translateY(0) scale(.98); }
       .okc-fab.is-hidden { opacity: 0; }
       .okc-fab.is-inert { pointer-events: none; }
       .okc-fab-img {
@@ -1237,6 +1237,11 @@ window.__ModuleLoader__.load({
       @keyframes okcPulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
       @keyframes okcFadeIn { from { opacity: 0; } to { opacity: 1; } }
       @keyframes okcSlideIn { from { transform: translateX(24px); opacity: .7; } to { transform: translateX(0); opacity: 1; } }
+      @media (max-width: 1100px) {
+        .okc-fab { right: 16px; bottom: 14px; width: 70px; height: 74px; }
+        .okc-fab-img { width: 70px; height: 70px; }
+        .okc-fab-dot { right: 3px; bottom: 5px; }
+      }
       @media (max-width: 375px) {
         .okc-header { padding: 14px 14px 10px; }
         .okc-toolbar { padding: 9px 12px 10px; gap: 6px; }
@@ -1252,7 +1257,7 @@ window.__ModuleLoader__.load({
         .okc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .okc-vital-value { font-size: 13px; }
         .okc-vital-sub { font-size: 10px; }
-        .okc-fab { top: -62px; width: 70px; height: 74px; }
+        .okc-fab { right: 12px; bottom: 12px; width: 70px; height: 74px; }
         .okc-fab-img { width: 70px; height: 70px; }
         .okc-fab-dot { right: 3px; bottom: 5px; }
       }
@@ -2775,27 +2780,28 @@ window.__ModuleLoader__.load({
         const petDetached = petPhase !== 'dock';
         const petHidden = petDetached || petDragging;
         const petInert = petDetached && !petDragging;
+        const fabButton = h('button', {
+          ref: fabRef,
+          type: 'button',
+          className: cx('okc-fab', petHidden && 'is-hidden', petInert && 'is-inert'),
+          title: fabTitle,
+          'aria-label': fabTitle,
+          'aria-haspopup': 'dialog',
+          'aria-expanded': open ? 'true' : 'false',
+          tabIndex: petHidden ? -1 : 0,
+          onPointerDown: onPetPointerDown,
+          onClick: onPetClick,
+        },
+        h(MascotImage, { className: 'okc-fab-img', outfit: currentOutfit }),
+        h('span', { className: 'okc-fab-dot', 'data-tone': fabTone, 'aria-hidden': true }));
 
         return h(React.Fragment, null,
-          h('button', {
-            ref: fabRef,
-            type: 'button',
-            className: cx('okc-fab', petHidden && 'is-hidden', petInert && 'is-inert'),
-            title: fabTitle,
-            'aria-label': fabTitle,
-            'aria-haspopup': 'dialog',
-            'aria-expanded': open ? 'true' : 'false',
-            tabIndex: petHidden ? -1 : 0,
-            onPointerDown: onPetPointerDown,
-            onClick: onPetClick,
-          },
-          h(MascotImage, { className: 'okc-fab-img', outfit: currentOutfit }),
-          h('span', { className: 'okc-fab-dot', 'data-tone': fabTone, 'aria-hidden': true })),
-          petNotice && h('div', {
+          ReactDOM.createPortal(fabButton, document.body),
+          petNotice && ReactDOM.createPortal(h('div', {
             className: 'okc-pet-toast',
             role: 'status',
             title: petError && petError.message ? petError.message : undefined,
-          }, petNotice),
+          }, petNotice), document.body),
           open && h(Drawer, {
             t,
             tab,
