@@ -1,9 +1,9 @@
 {
   "name": "@local/openkodo-cockpit",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
-  "description": "Provider-aware balance and quota, context window and inference history panel for DeepSeek Harness, opened from a whale-girl button above the composer that can also be dragged out as a Windows desktop pet with four model outfits.",
+  "description": "Provider-aware balance and quota, context window and inference history panel for DeepSeek Harness, opened from a whale-girl button above the composer that unfolds into a full illustration on drag and becomes a Windows desktop pet with jelly click, four model outfits and the original official DeepSeek artwork.",
   "repository": {
     "type": "git",
     "url": "https://github.com/superZZZ101/openkodo-cockpit.git"

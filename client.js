@@ -9,9 +9,10 @@ window.__ModuleLoader__.load({
     const DASHBOARD = 'https://openkodo.ai/dashboard';
     const OPENKODO_PROVIDER_ID = 'openkodo';
     const KNOWN_BALANCE_PROVIDERS = new Set(['gptdoro', 'dorogptastra', 'deepseek-official', 'deepseek-account', 'deepseek']);
+    const OFFICIAL_DEEPSEEK_PROVIDERS = new Set(['deepseek-official', 'deepseek-account']);
     const QUOTA_STORE_KEY = 'openkodo-cockpit:quota:v1';
     const QUOTA_STORE_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
-    const OUTFIT_NAMES = ['claude', 'gpt', 'gemini', 'deepseek'];
+    const OUTFIT_NAMES = ['claude', 'gpt', 'gemini', 'deepseek', 'original'];
     const PET_DRAG_START_PX = 8;
     const PET_DRAG_OPEN_PX = 24;
     const PET_STATUS_POLL_MS = 1500;
@@ -555,7 +556,15 @@ window.__ModuleLoader__.load({
     }
 
     function outfitMascotUrl(outfit) {
-      return API + '/outfit?name=' + encodeURIComponent(normalizeOutfitName(outfit)) + '&variant=bust';
+      const name = normalizeOutfitName(outfit);
+      if (name === 'original') return MASCOT_URL;
+      return API + '/outfit?name=' + encodeURIComponent(name) + '&variant=bust';
+    }
+
+    function fullOutfitMascotUrl(outfit) {
+      const name = normalizeOutfitName(outfit);
+      if (name === 'original') return MASCOT_URL;
+      return API + '/outfit?name=' + encodeURIComponent(name) + '&variant=full';
     }
 
     function modelIdentity(model, directory) {
@@ -579,6 +588,7 @@ window.__ModuleLoader__.load({
 
     function detectOutfit(model, directory) {
       const info = modelIdentity(model, directory);
+      if (OFFICIAL_DEEPSEEK_PROVIDERS.has(info.provider)) return 'original';
       const haystack = [info.provider, info.model, info.providerName, info.modelName]
         .filter(Boolean)
         .join(' ')
@@ -777,14 +787,13 @@ window.__ModuleLoader__.load({
         cursor: grab; z-index: 8; -webkit-tap-highlight-color: transparent;
         touch-action: none; user-select: none;
         filter: drop-shadow(0 7px 10px rgba(0,0,0,.28));
-        transition: transform .18s ease, filter .18s ease;
+        transition: transform .18s ease, filter .18s ease, opacity .1s ease;
       }
       .okc-fab:hover { transform: translateX(-50%) translateY(-3px) scale(1.04); filter: drop-shadow(0 10px 14px rgba(0,0,0,.34)); }
       .okc-fab:active, .okc-fab.is-dragging { cursor: grabbing; }
       .okc-fab:active { transform: translateX(-50%) translateY(0) scale(.98); }
       .okc-fab.is-dragging {
-        transform: translateX(-50%) translateY(-8px) scale(1.08) rotate(-3deg);
-        filter: drop-shadow(0 16px 20px rgba(0,0,0,.38));
+        opacity: 0;
       }
       .okc-fab.is-dragging .okc-fab-img { animation-play-state: paused; }
       .okc-fab-img {
@@ -800,6 +809,20 @@ window.__ModuleLoader__.load({
       .okc-fab-dot[data-tone="warn"] { background: var(--okc-warn); box-shadow: 0 0 0 2px color-mix(in srgb, var(--okc-warn) 28%, transparent); }
       .okc-fab-dot[data-tone="error"] { background: var(--okc-danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--okc-danger) 28%, transparent); }
       .okc-fab-dot[data-tone="idle"] { background: var(--okc-muted); box-shadow: none; }
+      .okc-pet-ghost {
+        position: fixed; z-index: 2300; pointer-events: none;
+        transform: translate(-50%, -45%);
+        will-change: left, top;
+      }
+      .okc-pet-ghost img {
+        display: block; height: 150px; width: auto;
+        user-select: none; -webkit-user-drag: none; pointer-events: none;
+      }
+      .okc-pet-ghost-full {
+        position: relative; z-index: 0; transform-origin: 50% 0;
+        animation: okcPetUnfold 240ms cubic-bezier(.2,.8,.2,1) both;
+        filter: drop-shadow(0 12px 16px rgba(0,0,0,.34));
+      }
       .okc-pet-toast {
         position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
         z-index: 2100; max-width: min(440px, calc(100vw - 32px));
@@ -1209,6 +1232,10 @@ window.__ModuleLoader__.load({
       @keyframes okcPulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
       @keyframes okcFadeIn { from { opacity: 0; } to { opacity: 1; } }
       @keyframes okcSlideIn { from { transform: translateX(24px); opacity: .7; } to { transform: translateX(0); opacity: 1; } }
+      @keyframes okcPetUnfold {
+        from { transform: scale(var(--okc-unfold-scale, .882)); clip-path: inset(0 0 var(--okc-unfold-clip, 38%) 0); }
+        to { transform: scale(1); clip-path: inset(0 0 0 0); }
+      }
 
       @media (max-width: 375px) {
         .okc-header { padding: 14px 14px 10px; }
@@ -1271,11 +1298,11 @@ window.__ModuleLoader__.load({
     }
 
     function MascotImage(props) {
-      const { outfit, className, ...rest } = props;
+      const { outfit, variant = 'bust', className, ...rest } = props;
       return h('img', {
         ...rest,
         className,
-        src: outfitMascotUrl(outfit),
+        src: variant === 'full' ? fullOutfitMascotUrl(outfit) : outfitMascotUrl(outfit),
         alt: '',
         draggable: false,
         onError: event => {
@@ -2078,6 +2105,9 @@ window.__ModuleLoader__.load({
         const pairPetDragging = React.useState(false);
         const petDragging = pairPetDragging[0];
         const setPetDragging = pairPetDragging[1];
+        const pairPetDragPreview = React.useState(null);
+        const petDragPreview = pairPetDragPreview[0];
+        const setPetDragPreview = pairPetDragPreview[1];
 
         const targetId = picked ?? sessionId;
         const targetRef = React.useRef(targetId);
@@ -2325,10 +2355,12 @@ window.__ModuleLoader__.load({
             if (result && result.ok && result.running) {
               setPetRunning(true);
               setPetError(null);
+              setPetDragPreview(null);
             } else {
               const problem = { code: result?.code || 'failed', message: result?.message || '' };
               console.warn('[openkodo-cockpit] pet open failed', problem);
               setPetError(problem);
+              setPetDragPreview(null);
             }
           } catch (error) {
             const problem = {
@@ -2337,6 +2369,7 @@ window.__ModuleLoader__.load({
             };
             console.warn('[openkodo-cockpit] pet open failed', problem);
             setPetError(problem);
+            setPetDragPreview(null);
           } finally {
             petOpeningRef.current = false;
             setPetBusy(false);
@@ -2470,6 +2503,7 @@ window.__ModuleLoader__.load({
           drag.startY = event.clientY;
           drag.pointerId = event.pointerId;
           drag.suppressClick = false;
+          setPetDragPreview(null);
           try {
             if (typeof event.currentTarget.setPointerCapture === 'function') {
               event.currentTarget.setPointerCapture(event.pointerId);
@@ -2488,6 +2522,9 @@ window.__ModuleLoader__.load({
             drag.dragging = true;
             drag.suppressClick = true;
             setPetDragging(true);
+            setPetDragPreview({ x: event.clientX, y: event.clientY });
+          } else if (drag.dragging) {
+            setPetDragPreview({ x: event.clientX, y: event.clientY });
           }
           if (drag.dragging && event.cancelable) event.preventDefault();
         };
@@ -2505,7 +2542,13 @@ window.__ModuleLoader__.load({
             drag.dragging = false;
             drag.suppressClick = true;
             setPetDragging(false);
-            if (!cancelled && moved >= PET_DRAG_OPEN_PX) void openPet();
+            if (!cancelled && moved >= PET_DRAG_OPEN_PX) {
+              void openPet();
+            } else {
+              setPetDragPreview(null);
+            }
+          } else {
+            setPetDragPreview(null);
           }
         };
 
@@ -2548,6 +2591,9 @@ window.__ModuleLoader__.load({
           }
         }
         fabTitle += ' · ' + t('petDragTitle');
+        const unfoldStyle = currentOutfit === 'original'
+          ? { '--okc-unfold-scale': '0.547', '--okc-unfold-clip': '0%' }
+          : { '--okc-unfold-scale': '0.882', '--okc-unfold-clip': '38%' };
         const petNotice = petBusy
           ? t('petStarting')
           : petError ? petErrorText(petError, t) : '';
@@ -2568,6 +2614,17 @@ window.__ModuleLoader__.load({
           },
           h(MascotImage, { className: 'okc-fab-img', outfit: currentOutfit }),
           h('span', { className: 'okc-fab-dot', 'data-tone': fabTone, 'aria-hidden': true })),
+          petDragPreview && h('div', {
+            className: 'okc-pet-ghost',
+            style: { left: petDragPreview.x + 'px', top: petDragPreview.y + 'px' },
+            'aria-hidden': true,
+          },
+          h(MascotImage, {
+            className: 'okc-pet-ghost-full',
+            outfit: currentOutfit,
+            variant: 'full',
+            style: unfoldStyle,
+          })),
           petNotice && h('div', {
             className: 'okc-pet-toast',
             role: 'status',

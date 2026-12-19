@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Quota & context",
-    "description": "Adds a whale-girl button above the composer that opens a provider-aware balance and context panel (OpenKodo 5-hour, weekly and monthly quota, doro.lat, DeepSeek), context usage, generation speed, cache hit rate, recent reasoning steps and 14 weeks of local token history. Hold and drag the button out to turn it into a transparent always-on-top Windows desktop pet with Claude, GPT, Gemini and DeepSeek outfits; right-click to change outfit, size or return it to the composer."
+    "description": "Adds a whale-girl button above the composer that opens a provider-aware balance and context panel (OpenKodo 5-hour, weekly and monthly quota, doro.lat, DeepSeek), context usage, generation speed, cache hit rate, recent reasoning steps and 14 weeks of local token history. Hold and drag the button out to unfold the half-body artwork into a full illustration and turn it into a transparent always-on-top Windows desktop pet with a press-and-release jelly effect, Claude, GPT, Gemini and DeepSeek outfits; official DeepSeek (API key and account) uses the original whale-girl artwork across the composer and detail page. Right-click to follow the model, change outfit, resize or return it to the composer."
   }
 }

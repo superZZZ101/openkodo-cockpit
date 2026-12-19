@@ -27,12 +27,14 @@ $script:menu = $null
 $script:followItem = $null
 $script:outfitMenuItems = @{}
 $script:sizeMenuItems = @{}
-$script:outfitNames = @('claude', 'gpt', 'gemini', 'deepseek')
+$script:outfitNames = @('claude', 'gpt', 'gemini', 'deepseek', 'original')
+$script:menuOutfitNames = @('claude', 'gpt', 'gemini', 'deepseek')
 $script:outfitLabels = @{
   claude = 'Claude 装扮'
   gpt = 'GPT 装扮'
   gemini = 'Gemini 装扮'
   deepseek = 'DeepSeek 装扮'
+  original = '原始立绘'
 }
 $script:outfitCache = @{}
 $script:autoOutfit = 'deepseek'
@@ -41,9 +43,24 @@ $script:currentOutfit = ''
 $script:currentWidth = 1
 $script:currentHeight = 1
 $script:currentPixels = $null
+$script:visibleWidth = 1
+$script:visibleHeight = 1
+$script:marginLeft = 0
+$script:marginRight = 0
+$script:marginTop = 0
+$script:marginBottom = 0
+$script:canvas = $null
 $script:scalePercent = 100
 $script:modelLabel = ''
 $script:providerLabel = ''
+$script:scaleTransform = $null
+$script:pressActive = $false
+$script:pressCursor = $null
+$script:pressLeft = 0
+$script:pressTop = 0
+$script:pressDpiScale = 1.0
+$script:jellyActive = $false
+$script:jellyStart = [DateTime]::MinValue
 $script:lastParentCheck = [DateTime]::MinValue
 $script:utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
@@ -82,6 +99,9 @@ namespace PetNative {
 
     [DllImport("user32.dll")]
     public static extern uint GetDpiForWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32.dll")]
     public static extern bool SetProcessDPIAware();
@@ -132,14 +152,16 @@ function Test-ImageAlpha([double]$localX, [double]$localY) {
   if ($script:currentPixels -eq $null -or $script:currentWidth -le 0 -or $script:currentHeight -le 0) {
     return $false
   }
-  $width = [double]$script:window.ActualWidth
-  $height = [double]$script:window.ActualHeight
+  $width = [double]$script:visibleWidth
+  $height = [double]$script:visibleHeight
   if ($width -le 0 -or $height -le 0) { return $false }
-  if ($localX -lt 0 -or $localY -lt 0 -or $localX -ge $width -or $localY -ge $height) {
+  $imageX = $localX - $script:marginLeft
+  $imageY = $localY - $script:marginTop
+  if ($imageX -lt 0 -or $imageY -lt 0 -or $imageX -ge $width -or $imageY -ge $height) {
     return $false
   }
-  $px = [int][Math]::Floor(($localX / $width) * $script:currentWidth)
-  $py = [int][Math]::Floor(($localY / $height) * $script:currentHeight)
+  $px = [int][Math]::Floor(($imageX / $width) * $script:currentWidth)
+  $py = [int][Math]::Floor(($imageY / $height) * $script:currentHeight)
   if ($px -lt 0 -or $py -lt 0 -or $px -ge $script:currentWidth -or $py -ge $script:currentHeight) {
     return $false
   }
@@ -178,37 +200,87 @@ function Set-ClickThrough([bool]$ignore) {
 }
 
 function Update-ClickThrough {
-  if ($script:window -eq $null -or $script:closing -or $script:menuOpen -or $script:dragging) { return }
+  if ($script:window -eq $null -or $script:closing -or $script:menuOpen -or $script:dragging -or $script:jellyActive) { return }
   $opaque = Test-CursorOpaque
   Set-ClickThrough (-not $opaque)
+}
+
+function Update-PetJelly {
+  if (-not $script:jellyActive -or $script:scaleTransform -eq $null) { return }
+  $elapsed = ([DateTime]::UtcNow - $script:jellyStart).TotalMilliseconds
+  if ($elapsed -lt 0) { $elapsed = 0 }
+  if ($elapsed -ge 520) {
+    $script:scaleTransform.ScaleX = 1.0
+    $script:scaleTransform.ScaleY = 1.0
+    $script:jellyActive = $false
+    Update-ClickThrough
+    return
+  }
+  $t = $elapsed / 1000.0
+  $decay = [Math]::Exp(-4.8 * $t)
+  $osc = [Math]::Cos(2.0 * [Math]::PI * 2.4 * $t)
+  $script:scaleTransform.ScaleX = 1.0 + (0.06 * $decay * $osc)
+  $script:scaleTransform.ScaleY = 1.0 - (0.14 * $decay * $osc)
+}
+
+function Update-PetDragFromCursor {
+  if (-not $script:pressActive -or $script:window -eq $null) { return }
+  $cursor = [System.Windows.Forms.Cursor]::Position
+  if ($script:pressCursor -eq $null) { return }
+  $scale = $script:pressDpiScale
+  if ($scale -le 0) { $scale = 1.0 }
+  $script:window.Left = $script:pressLeft + (($cursor.X - $script:pressCursor.X) / $scale)
+  $script:window.Top = $script:pressTop + (($cursor.Y - $script:pressCursor.Y) / $scale)
+}
+
+function Stop-PetPress {
+  if (-not $script:pressActive) { return }
+  $script:pressActive = $false
+  $script:dragging = $false
+  try {
+    [void]$script:window.ReleaseMouseCapture()
+  } catch {
+  }
+  $script:jellyStart = [DateTime]::UtcNow
+  $script:jellyActive = $true
+  Update-ClickThrough
+}
+
+function Update-PetLayout {
+  if ($script:window -eq $null -or $script:image -eq $null) { return }
+  $visibleHeight = $script:BaseHeight * $script:scalePercent / 100.0
+  $visibleWidth = $visibleHeight * ([double]$script:currentWidth / [double]$script:currentHeight)
+  $sideMargin = [Math]::Max(10.0, [Math]::Ceiling($visibleWidth * 0.08))
+  $topMargin = [Math]::Max(12.0, [Math]::Ceiling($visibleHeight * 0.08))
+  $bottomMargin = [Math]::Max(2.0, [Math]::Ceiling($visibleHeight * 0.02))
+  $script:visibleWidth = $visibleWidth
+  $script:visibleHeight = $visibleHeight
+  $script:marginLeft = $sideMargin
+  $script:marginRight = $sideMargin
+  $script:marginTop = $topMargin
+  $script:marginBottom = $bottomMargin
+  $script:image.Width = $visibleWidth
+  $script:image.Height = $visibleHeight
+  [System.Windows.Controls.Canvas]::SetLeft($script:image, $sideMargin)
+  [System.Windows.Controls.Canvas]::SetTop($script:image, $topMargin)
+  $script:window.Width = $visibleWidth + (2.0 * $sideMargin)
+  $script:window.Height = $topMargin + $visibleHeight + $bottomMargin
 }
 
 function Set-PetSize([int]$percent) {
   if ($script:window -eq $null) { return }
   $percent = [Math]::Min(200, [Math]::Max(50, $percent))
+  $anchorCenterX = [double]$script:window.Left + ([double]$script:window.Width / 2.0)
+  $anchorBottom = [double]$script:window.Top + $script:marginTop + $script:visibleHeight
   $script:scalePercent = $percent
-  $oldLeft = [double]$script:window.Left
-  $oldTop = [double]$script:window.Top
-  $oldWidth = [double]$script:window.Width
-  $oldHeight = [double]$script:window.Height
-  $newHeight = $script:BaseHeight * $percent / 100.0
-  $newWidth = $newHeight * ([double]$script:currentWidth / [double]$script:currentHeight)
-  $script:window.Width = $newWidth
-  $script:window.Height = $newHeight
-  $script:window.Left = $oldLeft + (($oldWidth - $newWidth) / 2.0)
-  $script:window.Top = $oldTop + ($oldHeight - $newHeight)
+  Update-PetLayout
+  $script:window.Left = $anchorCenterX - ([double]$script:window.Width / 2.0)
+  $script:window.Top = $anchorBottom - $script:marginTop - $script:visibleHeight
 }
 
 function Update-PetTooltip {
   if ($script:image -eq $null) { return }
-  $display = $script:currentOutfit
-  if ($script:outfitLabels.ContainsKey($display)) { $display = $script:outfitLabels[$display] } else { $display = 'DeepSeek 装扮' }
-  $modelText = $script:modelLabel
-  if ([string]::IsNullOrWhiteSpace($modelText)) { $modelText = $script:providerLabel }
-  $tip = '鲸鱼娘 · ' + $display
-  if (-not [string]::IsNullOrWhiteSpace($modelText)) { $tip = $tip + "`n当前模型：" + $modelText }
-  $tip = $tip + "`n左键拖动 · 右键换装/大小 · 回到输入框"
-  [System.Windows.Controls.ToolTipService]::SetToolTip($script:image, $tip)
+  [System.Windows.Controls.ToolTipService]::SetToolTip($script:image, $null)
 }
 
 function Set-PetOutfit([string]$name) {
@@ -216,21 +288,16 @@ function Set-PetOutfit([string]$name) {
   if ($script:currentOutfit -eq $name) { return }
   $entry = Get-OutfitBitmap $name
   if ($entry -eq $null) { return }
-  $oldWidth = [double]$script:window.Width
-  $oldHeight = [double]$script:window.Height
-  $oldLeft = [double]$script:window.Left
-  $oldTop = [double]$script:window.Top
+  $anchorCenterX = [double]$script:window.Left + ([double]$script:window.Width / 2.0)
+  $anchorBottom = [double]$script:window.Top + $script:marginTop + $script:visibleHeight
   $script:currentWidth = [int]$entry.Width
   $script:currentHeight = [int]$entry.Height
   $script:currentPixels = $entry.Pixels
   $script:image.Source = $entry.Bitmap
-  $newHeight = $script:BaseHeight * $script:scalePercent / 100.0
-  $newWidth = $newHeight * ([double]$script:currentWidth / [double]$script:currentHeight)
-  $script:window.Width = $newWidth
-  $script:window.Height = $newHeight
-  $script:window.Left = $oldLeft + (($oldWidth - $newWidth) / 2.0)
-  $script:window.Top = $oldTop + ($oldHeight - $newHeight)
   $script:currentOutfit = $name
+  Update-PetLayout
+  $script:window.Left = $anchorCenterX - ([double]$script:window.Width / 2.0)
+  $script:window.Top = $anchorBottom - $script:marginTop - $script:visibleHeight
   Update-PetTooltip
 }
 
@@ -328,7 +395,7 @@ function New-PetMenu {
 
   $outfitHeader = New-Object System.Windows.Controls.MenuItem
   $outfitHeader.Header = '换装'
-  foreach ($name in $script:outfitNames) {
+  foreach ($name in $script:menuOutfitNames) {
     $item = New-Object System.Windows.Controls.MenuItem
     $item.Header = $script:outfitLabels[$name]
     $item.IsCheckable = $true
@@ -400,7 +467,8 @@ function Place-NearCursor {
   $width = [double]$script:window.Width
   $height = [double]$script:window.Height
   $left = ($cursor.X / $scale) - ($width / 2.0)
-  $top = ($cursor.Y / $scale) - ($height * 0.45)
+  $anchorY = $script:marginTop + ($script:visibleHeight * 0.45)
+  $top = ($cursor.Y / $scale) - $anchorY
   $minLeft = $area.Left / $scale
   $maxLeft = ($area.Right / $scale) - $width
   $minTop = $area.Top / $scale
@@ -440,12 +508,19 @@ function Start-Pet {
   $image.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Stretch
   $image.VerticalAlignment = [System.Windows.VerticalAlignment]::Stretch
   $image.SnapsToDevicePixels = $true
+  $script:scaleTransform = New-Object System.Windows.Media.ScaleTransform(1, 1)
+  $image.RenderTransform = $script:scaleTransform
+  $image.RenderTransformOrigin = [System.Windows.Point]::new(0.5, 1.0)
   try {
     [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($image, [System.Windows.Media.BitmapScalingMode]::HighQuality)
   } catch {}
-  $window.Content = $image
+  $canvas = New-Object System.Windows.Controls.Canvas
+  $canvas.Background = $null
+  $window.Content = $canvas
+  [void]$canvas.Children.Add($image)
   $script:window = $window
   $script:image = $image
+  $script:canvas = $canvas
 
   $entry = Get-OutfitBitmap 'deepseek'
   if ($entry -eq $null) { throw 'DeepSeek outfit image is missing.' }
@@ -454,8 +529,7 @@ function Start-Pet {
   $script:currentPixels = $entry.Pixels
   $image.Source = $entry.Bitmap
   $script:currentOutfit = 'deepseek'
-  $window.Height = $script:BaseHeight
-  $window.Width = $script:BaseHeight * ([double]$entry.Width / [double]$entry.Height)
+  Update-PetLayout
 
   $menu = New-PetMenu
   $window.ContextMenu = $menu
@@ -463,17 +537,40 @@ function Start-Pet {
 
   $image.Add_MouseLeftButtonDown({
     param($sender, $eventArgs)
-    if ($eventArgs.ButtonState -ne [System.Windows.Media.MouseButtonState]::Pressed) { return }
+    if ($script:pressActive) { return }
+    if ($eventArgs.ButtonState -ne [System.Windows.Input.MouseButtonState]::Pressed) { return }
     $point = $eventArgs.GetPosition($script:window)
     if (-not (Test-ImageAlpha $point.X $point.Y)) { return }
+    $hwnd = [System.Windows.Interop.WindowInteropHelper]::new($script:window).Handle
+    $dpi = [PetNative.LayeredWindow]::GetDpiForWindow($hwnd)
+    if ($dpi -le 0) { $dpi = 96 }
+    $script:pressActive = $true
     $script:dragging = $true
+    $script:pressCursor = [System.Windows.Forms.Cursor]::Position
+    $script:pressLeft = [double]$script:window.Left
+    $script:pressTop = [double]$script:window.Top
+    $script:pressDpiScale = $dpi / 96.0
     Set-ClickThrough $false
-    try {
-      $script:window.DragMove()
-    } catch {
-    } finally {
-      $script:dragging = $false
+    $script:jellyActive = $false
+    $script:scaleTransform.ScaleX = 1.06
+    $script:scaleTransform.ScaleY = 0.86
+    $eventArgs.Handled = $true
+  })
+
+  $window.Add_MouseMove({
+    param($sender, $eventArgs)
+    if (-not $script:pressActive) { return }
+    if ($eventArgs.LeftButton -ne [System.Windows.Input.MouseButtonState]::Pressed) {
+      Stop-PetPress
+      return
     }
+    Update-PetDragFromCursor
+  })
+
+  $window.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    if (-not $script:pressActive) { return }
+    Stop-PetPress
     $eventArgs.Handled = $true
   })
 
@@ -505,9 +602,18 @@ function Start-Pet {
   })
 
   $timer = New-Object System.Windows.Threading.DispatcherTimer
-  $timer.Interval = [TimeSpan]::FromMilliseconds(60)
+  $timer.Interval = [TimeSpan]::FromMilliseconds(30)
   $timer.Add_Tick({
     if ($script:closing) { return }
+    Update-PetJelly
+    if ($script:pressActive) {
+      $pressed = ([PetNative.LayeredWindow]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0
+      if (-not $pressed) {
+        Stop-PetPress
+      } else {
+        Update-PetDragFromCursor
+      }
+    }
     $now = [DateTime]::UtcNow
     if (($now - $script:lastParentCheck).TotalMilliseconds -ge 1000) {
       $script:lastParentCheck = $now
